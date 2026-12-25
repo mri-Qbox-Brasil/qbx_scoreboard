@@ -1,5 +1,6 @@
 local config = require 'config.client'
 local isScoreboardOpen, onDutyAdmins
+local openRequest = 0
 
 local function shouldShowPlayerId(targetServerId)
     if config.idVisibility == 'all' then return true end
@@ -43,18 +44,27 @@ end
 -- Command
 
 local function openScoreboard()
-    local players, cops, admins = lib.callback.await('qbx_scoreboard:server:getScoreboardData')
+    isScoreboardOpen = true
+    openRequest += 1
+    local request = openRequest
+    local players, _, admins, services = lib.callback.await('qbx_scoreboard:server:getScoreboardData')
+    if not isScoreboardOpen or request ~= openRequest then return end
+
+    if not players then
+        isScoreboardOpen = false
+        return
+    end
+
     onDutyAdmins = admins
 
     SendNUIMessage({
         action = 'open',
         players = players,
         maxPlayers = config.maxPlayers,
-        requiredCops = GlobalState.illegalActions,
-        currentCops = cops
+        activities = GlobalState.illegalActions,
+        services = services
     })
 
-    isScoreboardOpen = true
     drawPlayerNumbers()
 end
 
@@ -64,6 +74,18 @@ local function closeScoreboard()
     })
 
     isScoreboardOpen = false
+end
+
+-- ox_lib ignores a key release while the pause menu is active
+local function closeOnPause()
+    CreateThread(function()
+        repeat
+            Wait(0)
+            if IsPauseMenuActive() then
+                closeScoreboard()
+            end
+        until not isScoreboardOpen
+    end)
 end
 
 if config.toggle then
@@ -84,21 +106,10 @@ else
         name = 'scoreboard',
         description = 'Open Scoreboard',
         defaultKey = config.openKey,
-        onPressed = openScoreboard,
+        onPressed = function()
+            closeOnPause()
+            openScoreboard()
+        end,
         onReleased = closeScoreboard
     })
 end
-
--- Threads
-
-CreateThread(function()
-    Wait(1000)
-    local actions = {}
-    for k, v in pairs(GlobalState.illegalActions) do
-        actions[k] = v.label
-    end
-    SendNUIMessage({
-        action = 'setup',
-        items = actions
-    })
-end)
